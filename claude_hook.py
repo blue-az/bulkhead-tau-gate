@@ -47,8 +47,9 @@ def main():
                 decision = {"decision": "deny", "reason": msg}
             else:
                 # Post-write validation (in-memory simulation)
-                # Ensure .json extension for structured validation
-                temp_file = os.path.join(project_dir, f".claude_write_temp_{os.path.basename(path)}.json")
+                # Keep the real extension: validate_payload.py applies JSON rules only to
+                # .json paths, so forcing .json here made it reject every .md/.py/.html write.
+                temp_file = os.path.join(project_dir, f".claude_write_temp_{os.path.basename(path)}")
                 try:
                     with open(temp_file, "w") as f:
                         f.write(content)
@@ -80,7 +81,7 @@ def main():
                         else:
                             simulated_content = original_content
                         
-                        temp_file = os.path.join(project_dir, f".claude_edit_temp_{os.path.basename(path)}.json")
+                        temp_file = os.path.join(project_dir, f".claude_edit_temp_{os.path.basename(path)}")
                         try:
                             with open(temp_file, "w") as f:
                                 f.write(simulated_content)
@@ -103,7 +104,7 @@ def main():
                 # Predictive validation: apply all edits in sequence, then validate (same path as Edit)
                 full_path = os.path.join(project_dir, path)
                 if os.path.exists(full_path):
-                    temp_file = os.path.join(project_dir, f".claude_multiedit_temp_{os.path.basename(path)}.json")
+                    temp_file = os.path.join(project_dir, f".claude_multiedit_temp_{os.path.basename(path)}")
                     try:
                         with open(full_path, "r") as f:
                             simulated_content = f.read()
@@ -132,7 +133,7 @@ def main():
                 # is not a full file, so this runs the configured validators against the new source)
                 new_source = tool_input.get("new_source", "")
                 if new_source:
-                    temp_file = os.path.join(project_dir, f".claude_nbedit_temp_{os.path.basename(path)}.json")
+                    temp_file = os.path.join(project_dir, f".claude_nbedit_temp_{os.path.basename(path)}")
                     try:
                         with open(temp_file, "w") as f:
                             f.write(new_source)
