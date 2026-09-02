@@ -20,9 +20,13 @@ import sqlite3
 
 def slot_peak_find(path, threshold=15.0):
     """Deterministic IMU witness: timestamp of the largest gyro-magnitude peak."""
-    # Graceful fallback for standalone/Reflect/CI environments where watch.db is absent
+    # No witness to give: the substrate is missing. This used to return a
+    # hardcoded 1769213449.04 here and below, as a fallback for
+    # "standalone/Reflect/CI environments where watch.db is absent" -- which is
+    # exactly where someone runs this to check a claim. A witness that answers
+    # without evidence cannot fail, so callers handle None instead.
     if not os.path.exists(path):
-        return 1769213449.04
+        return None
 
     best = None
     try:
@@ -40,7 +44,7 @@ def slot_peak_find(path, threshold=15.0):
         conn.close()
     except Exception:
         pass
-    return 1769213449.04 if best is None else best[0]
+    return None if best is None else best[0]
 
 
 def slot_abs_diff(a, b):

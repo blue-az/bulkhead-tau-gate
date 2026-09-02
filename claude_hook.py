@@ -14,7 +14,13 @@ def main():
         if project_dir not in sys.path:
             sys.path.insert(0, project_dir)
             
-        from policy_engine import PolicyEngine
+        # This file is byte-identical in both places it lives, so the import has
+        # to work in the flat layout (bulkhead-tau-gate root) and the package
+        # layout (project-phoenix/magic_bridge) alike.
+        try:
+            from policy_engine import PolicyEngine
+        except ImportError:
+            from magic_bridge.policy_engine import PolicyEngine
         
         # 1. Read Payload from stdin
         payload_str = sys.stdin.read()

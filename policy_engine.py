@@ -1,9 +1,26 @@
 import os
 import re
 
+def _find_repo_root():
+    """The directory holding configs/, walking up from this file.
+
+    Anchored on configs/ rather than a fixed number of parent hops so this file
+    is byte-identical in both places it lives: magic_bridge/ inside
+    project-phoenix, and the root of blue-az/bulkhead-tau-gate. The two copies
+    had drifted, which is how the same bugs survived in both.
+    """
+    here = os.path.dirname(os.path.abspath(__file__))
+    directory = here
+    while directory != os.path.dirname(directory):
+        if os.path.isdir(os.path.join(directory, "configs")):
+            return directory
+        directory = os.path.dirname(directory)
+    return here
+
+
 # The repo this policy governs. Relative rules and relative targets are both
 # resolved against it so that "." cannot mean "anywhere on the filesystem".
-REPO_ROOT = os.path.dirname(os.path.abspath(__file__))
+REPO_ROOT = _find_repo_root()
 
 # A shell command is not one command. Everything after a separator used to go
 # unchecked, because only the start of the string was matched: "git status &&
@@ -55,7 +72,7 @@ class PolicyEngine:
         self.policy = self._parse_hl(policy_file)
 
     def _parse_hl(self, file_path):
-        """A simple Hyperlambda-inspired parser that returns a nested dictionary."""
+        """A simple Hyperlambda parser that returns a nested dictionary."""
         with open(file_path, 'r') as f:
             lines = f.readlines()
 
@@ -64,6 +81,9 @@ class PolicyEngine:
 
         for line in lines:
             stripped = line.lstrip()
+            # "#" was added in blue-az/bulkhead-tau-gate (27ab805, 2026-06-23)
+            # and never made it back to this copy, so policy.hl's own "# Policy
+            # configuration ..." header parsed as a rule node.
             if not stripped or stripped.startswith(("//", "/*", "*/", "#")):
                 continue
 
