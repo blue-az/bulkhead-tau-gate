@@ -48,14 +48,31 @@ def slot_peak_find(path, threshold=15.0):
 
 
 def slot_abs_diff(a, b):
+    # None propagates: slot_peak_find returns it when there is no witness, and a
+    # comparison against a missing witness has no answer.
+    if a is None or b is None:
+        return None
     return abs(a - b)
 
 
 def slot_gt(x, threshold):
+    if x is None:
+        return None
     return x > threshold
 
 
 def slot_verdict(rejected, drift, peak_ts):
+    # No witness means unverified, and says so. It must not read as a pass, and
+    # it must not crash the tree either -- before 2026-09-02 slot_peak_find
+    # returned a hardcoded timestamp here, which made this verdict come back
+    # confirmed with no evidence behind it.
+    if peak_ts is None or drift is None:
+        return {
+            "verified": False,
+            "reason": "no_witness",
+            "drift_ms": None,
+            "witness_peak_ts": None,
+        }
     return {
         "verified": not rejected,
         "reason": "stochastic_leakage" if rejected else "physical_alignment_confirmed",
