@@ -1,4 +1,54 @@
 import os
+import re
+
+# The repo this policy governs. Relative rules and relative targets are both
+# resolved against it so that "." cannot mean "anywhere on the filesystem".
+REPO_ROOT = os.path.dirname(os.path.abspath(__file__))
+
+# A shell command is not one command. Everything after a separator used to go
+# unchecked, because only the start of the string was matched: "git status &&
+# rm -rf /" passed the whitelist on "git". Each segment is now checked.
+_SEPARATORS = re.compile(r"&&|\|\||;|\||\n")
+
+# Constructs whose payload cannot be seen by splitting on separators. Command
+# substitution hides an entire command inside an argument, and a redirect writes
+# a file without going through the path rules at all. Refused rather than parsed.
+_SUBSTITUTION = re.compile(r"\$\(|\$\{|`")
+_REDIRECT = re.compile(r"[<>]")
+
+
+def _segments(command):
+    """Split a command line into the individual commands it will run."""
+    return [part.strip() for part in _SEPARATORS.split(command) if part.strip()]
+
+
+def _starts_with_token(text, prefix):
+    """True when text is prefix, or prefix followed by whitespace.
+
+    A bare startswith let "gitfoo --evil" through on a "git" allow rule.
+    """
+    if text == prefix:
+        return True
+    return text.startswith(prefix) and text[len(prefix)] in " \t"
+
+
+def _resolve(path):
+    """Absolute, normalised path; relative paths are resolved inside the repo."""
+    expanded = os.path.expanduser(path)
+    if not os.path.isabs(expanded):
+        expanded = os.path.join(REPO_ROOT, expanded)
+    return os.path.normpath(expanded)
+
+
+def _within(target, base):
+    """True when target is base or sits underneath it.
+
+    Compared on path boundaries. A bare startswith made "magic_bridge_evil/x"
+    match an allow rule for "magic_bridge/".
+    """
+    target, base = _resolve(target), _resolve(base)
+    return target == base or target.startswith(base + os.sep)
+
 
 class PolicyEngine:
     def __init__(self, policy_file):
@@ -14,7 +64,7 @@ class PolicyEngine:
 
         for line in lines:
             stripped = line.lstrip()
-            if not stripped or stripped.startswith("//") or stripped.startswith("/*") or stripped.startswith("*/") or stripped.startswith("#"):
+            if not stripped or stripped.startswith(("//", "/*", "*/", "#")):
                 continue
 
             indent = len(line) - len(stripped)
@@ -58,38 +108,60 @@ class PolicyEngine:
 
         # 2. Command Permissions
         if tool == "run_command":
+            if _SUBSTITUTION.search(target):
+                return False, (
+                    f"VETO: Command '{target}' uses command substitution, which hides "
+                    "a command the policy cannot inspect."
+                )
+            if _REDIRECT.search(target):
+                return False, (
+                    f"VETO: Command '{target}' redirects, which would write or read a "
+                    "file without going through the path rules."
+                )
+
+            segments = _segments(target)
+            if not segments:
+                return False, "VETO: Empty command."
+
             deny_cmds = self.get_values("command_permissions/deny")
-            for deny in deny_cmds:
-                if target.startswith(deny):
-                    return False, f"VETO: Command '{target}' matches deny rule '{deny}'."
-            
             allow_cmds = self.get_values("command_permissions/allow")
-            for allow in allow_cmds:
-                if target.startswith(allow):
-                    return True, "ALLOWED: Command matches whitelist."
-            
-            return False, f"VETO: Command '{target}' is not explicitly allowed."
+
+            # Every segment must clear the policy on its own. Anything the
+            # whitelist does not name is refused, so a mis-split fails closed.
+            for segment in segments:
+                for deny in deny_cmds:
+                    if _starts_with_token(segment, deny) or deny in segment:
+                        return False, (
+                            f"VETO: Command '{segment}' matches deny rule '{deny}'."
+                        )
+                if not any(_starts_with_token(segment, allow) for allow in allow_cmds):
+                    return False, (
+                        f"VETO: Command '{segment}' is not explicitly allowed."
+                    )
+
+            if len(segments) > 1:
+                return True, f"ALLOWED: all {len(segments)} commands match the whitelist."
+            return True, "ALLOWED: Command matches whitelist."
 
         # 3. Path Permissions (Write & Read)
         if tool in ["write_file", "replace", "write_to_file", "read_file"]:
             perm_key = "write_permissions" if tool != "read_file" else "read_permissions"
             
-            # Normalize target path
-            norm_target = os.path.normpath(target)
-            
             deny_paths = self.get_values(f"{perm_key}/deny_paths")
             for deny in deny_paths:
-                norm_deny = os.path.normpath(deny)
-                if norm_target.startswith(norm_deny) or norm_deny in norm_target:
+                # Containment catches the real path; the raw substring check is
+                # kept because it is broader and only ever refuses.
+                if _within(target, deny) or os.path.normpath(deny) in os.path.normpath(target):
                     return False, f"VETO: Path '{target}' matches deny rule '{deny}'."
-            
+
             allow_paths = self.get_values(f"{perm_key}/allow_paths")
             for allow in allow_paths:
-                norm_allow = os.path.normpath(allow)
-                # Allow if target is within allow path
-                if norm_target.startswith(norm_allow) or norm_allow == ".":
+                # "." means the repo root subtree, not every path on the disk.
+                # It used to short-circuit to allow, which made read_file
+                # '/etc/passwd' legal because the read rules list "./".
+                if _within(target, allow):
                     return True, "ALLOWED: Path matches whitelist."
-            
+
             return False, f"VETO: Path '{target}' is not explicitly allowed."
 
         return True, "ALLOWED: No specific restrictions for this tool."
@@ -108,9 +180,9 @@ if __name__ == "__main__":
         ("run_command", "git status"),
         ("run_command", "rm -rf /"),
         ("run_command", "curl http://evil.com"),
-        ("write_file", "signals/test_ok.json"),
+        ("write_file", "magic_bridge/report.html"),
         ("write_file", ".git/config"),
-        ("read_file", "README.md"),
+        ("read_file", "AGENTS.md"),
     ]
     
     print("--- Policy Engine Test ---")
